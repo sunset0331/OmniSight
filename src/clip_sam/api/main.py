@@ -180,14 +180,35 @@ async def segment(
     # Run inference
     t0 = time.perf_counter()
     try:
-        instances = _pipeline.segment(
-            pil_image,
-            query,
-            clip_threshold=clip_threshold,
-            nms_iou_threshold=nms_iou_threshold,
-            min_mask_area=min_mask_area,
-            top_k=top_k,
-        )
+        queries = [q.strip() for q in query.split(",") if q.strip()]
+        if len(queries) > 1:
+            multi_results = _pipeline.segment_multi(
+                pil_image,
+                queries,
+                clip_threshold=clip_threshold,
+                nms_iou_threshold=nms_iou_threshold,
+                min_mask_area=min_mask_area,
+                top_k=top_k,
+            )
+            # Flatten instances
+            instances = []
+            for q_insts in multi_results.values():
+                instances.extend(q_insts)
+            
+            # Global NMS across all queries to prevent overlapping identical objects
+            from clip_sam.utils.mask_utils import nms_masks
+            iou_thr = nms_iou_threshold or _pipeline.config.post_nms_iou_threshold
+            instances.sort(key=lambda x: x.combined_score, reverse=True)
+            instances = nms_masks(instances, iou_threshold=iou_thr)
+        else:
+            instances = _pipeline.segment(
+                pil_image,
+                query,
+                clip_threshold=clip_threshold,
+                nms_iou_threshold=nms_iou_threshold,
+                min_mask_area=min_mask_area,
+                top_k=top_k,
+            )
     except Exception as exc:
         logger.exception("Inference error for query '%s'", query)
         raise HTTPException(status_code=500, detail=f"Inference failed: {exc}")

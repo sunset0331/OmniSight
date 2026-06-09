@@ -76,6 +76,12 @@ class CLIPEncoder:
         self._text_embedding: torch.Tensor | None = None
         self._current_query: str | None = None
 
+        # Cache image embeddings to avoid O(N) slowdown for N queries
+        self._cached_image: Image.Image | None = None
+        self._cached_patch_embs: torch.Tensor | None = None
+        self._cached_coords: List[Tuple[int, int, int, int]] | None = None
+        self._cached_scales: List[int] | None = None
+
     # ── Text Encoding ──────────────────────────────────────────────────────
 
     def encode_text(self, query: str) -> torch.Tensor:
@@ -155,37 +161,59 @@ class CLIPEncoder:
         text_emb = self.encode_text(query)
         W, H = image.size
 
+        # Use cached patch embeddings if this is the same image
+        if image is self._cached_image and self._cached_patch_embs is not None:
+            all_img_embs = self._cached_patch_embs
+            all_coords = self._cached_coords
+            all_scales = self._cached_scales
+        else:
+            all_crops = []
+            all_coords = []
+            all_scales = []
+            for scale in self.config.patch_scales:
+                stride = max(1, int(scale * self.config.stride_ratio))
+                coords = self._sliding_window_coords(W, H, scale, stride)
+                if not coords:
+                    continue
+                crops = [self.preprocess(image.crop(c)) for c in coords]
+                all_crops.extend(crops)
+                all_coords.extend(coords)
+                all_scales.extend([scale] * len(coords))
+            
+            if not all_crops:
+                return []
+            
+            patch_tensor = torch.stack(all_crops).to(self.device)
+            # Encode all patches once and cache the embeddings
+            all_img_embs = self._encode_patches(patch_tensor)
+            
+            self._cached_image = image
+            self._cached_patch_embs = all_img_embs
+            self._cached_coords = all_coords
+            self._cached_scales = all_scales
+
         all_patches: List[ScoredPatch] = []
+        
+        # Vectorized cosine similarity: (num_patches, D) @ (1, D)^T -> (num_patches, 1)
+        with torch.no_grad():
+            sims = (all_img_embs @ text_emb.T).squeeze(-1)
+            sims = sims.clamp(0, 1).cpu().tolist()
 
-        for scale in self.config.patch_scales:
-            stride = max(1, int(scale * self.config.stride_ratio))
-            coords = self._sliding_window_coords(W, H, scale, stride)
-
-            if not coords:
-                continue
-
-            # Crop patches; CLIP preprocess handles resize to 224×224
-            crops = [self.preprocess(image.crop(c)) for c in coords]
-            patch_tensor = torch.stack(crops).to(self.device)  # (N, 3, 224, 224)
-
-            # Batch encode to avoid GPU OOM on large images
-            scores = self._batch_encode_images(patch_tensor, text_emb)
-
-            for (x1, y1, x2, y2), score in zip(coords, scores):
-                if score >= self.config.clip_score_threshold:
-                    all_patches.append(
-                        ScoredPatch(
-                            bbox=(x1, y1, x2, y2),
-                            score=float(score),
-                            scale=scale,
-                        )
+        for (x1, y1, x2, y2), scale, score in zip(all_coords, all_scales, sims):
+            if score >= self.config.clip_score_threshold:
+                all_patches.append(
+                    ScoredPatch(
+                        bbox=(x1, y1, x2, y2),
+                        score=float(score),
+                        scale=scale,
                     )
+                )
 
         all_patches.sort(key=lambda p: p.score, reverse=True)
         logger.debug(
-            "score_patches: %d candidates from %d scales (threshold=%.2f)",
+            "score_patches: %d candidates from %d patches (threshold=%.2f)",
             len(all_patches),
-            len(self.config.patch_scales),
+            len(all_coords),
             self.config.clip_score_threshold,
         )
         return all_patches
@@ -209,26 +237,18 @@ class CLIPEncoder:
                 coords.append((x, H - patch_size, x + patch_size, H))
         return list(dict.fromkeys(coords))  # deduplicate while preserving order
 
-    def _batch_encode_images(
-        self, patch_tensor: torch.Tensor, text_emb: torch.Tensor
-    ) -> List[float]:
+    def _encode_patches(self, patch_tensor: torch.Tensor) -> torch.Tensor:
         """
-        Encode patches in mini-batches and compute cosine similarity with text.
-
-        Batching is critical: encoding 400 patches one-by-one is ~20× slower
-        than a single batched call.  GPU memory limits the batch size.
+        Encode patches in mini-batches to avoid GPU OOM, returning normalised embeddings.
         """
         batch_size = self.config.batch_size
-        all_scores: List[float] = []
+        all_embs = []
 
         for i in range(0, len(patch_tensor), batch_size):
             batch = patch_tensor[i : i + batch_size]
             with torch.no_grad():
                 img_emb = self.model.encode_image(batch)
-                img_emb = F.normalize(img_emb, dim=-1)          # (B, D)
-                sims = (img_emb @ text_emb.T).squeeze(-1)        # (B,)
-                # CLIP similarities are typically -1..1; clip to 0..1 for clarity
-                sims = sims.clamp(0, 1)
-            all_scores.extend(sims.cpu().tolist())
+                img_emb = F.normalize(img_emb, dim=-1)
+                all_embs.append(img_emb)
 
-        return all_scores
+        return torch.cat(all_embs, dim=0)

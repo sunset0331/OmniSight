@@ -119,17 +119,19 @@ def build_instances(
 def nms_masks(
     instances: List[SegmentationInstance],
     iou_threshold: float = 0.4,
+    ioa_threshold: float = 0.8,
 ) -> List[SegmentationInstance]:
     """
-    Greedy pixel-level mask NMS: suppress duplicate instances.
+    Greedy pixel-level mask NMS: suppress duplicate and nested instances.
 
-    Instances must be sorted by combined_score descending (build_instances
-    guarantees this).  Greedily keep the highest-scoring instance and
-    suppress all others whose mask IoU exceeds the threshold.
+    Instances must be sorted by combined_score descending.
+    Suppresses masks if IoU > iou_threshold OR if IoA (Intersection over Minimum Area) > ioa_threshold
+    to handle SAM3's tendency to predict sub-parts of the same object.
 
     Args:
         instances: Sorted segmentation instances.
         iou_threshold: Pixel-mask IoU suppression threshold.
+        ioa_threshold: Pixel-mask IoA (nested) suppression threshold.
 
     Returns:
         Filtered list of SegmentationInstance.
@@ -144,17 +146,25 @@ def nms_masks(
         if suppressed[i]:
             continue
         kept.append(inst)
+        area_i = inst.area
         for j in range(i + 1, len(instances)):
             if not suppressed[j]:
-                iou = mask_iou(inst.mask, instances[j].mask)
-                if iou > iou_threshold:
-                    suppressed[j] = True
+                intersection = np.logical_and(inst.mask, instances[j].mask).sum()
+                if intersection > 0:
+                    area_j = instances[j].area
+                    union = area_i + area_j - intersection
+                    iou = intersection / union if union > 0 else 0.0
+                    ioa = intersection / min(area_i, area_j) if min(area_i, area_j) > 0 else 0.0
+                    
+                    if iou > iou_threshold or ioa > ioa_threshold:
+                        suppressed[j] = True
 
     logger.debug(
-        "nms_masks: %d → %d instances (iou_thr=%.2f)",
+        "nms_masks: %d → %d instances (iou_thr=%.2f, ioa_thr=%.2f)",
         len(instances),
         len(kept),
         iou_threshold,
+        ioa_threshold,
     )
     return kept
 

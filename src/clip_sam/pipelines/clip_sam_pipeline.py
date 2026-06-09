@@ -171,8 +171,6 @@ class CLIPSAMPipeline:
             Dict mapping each query to its list of SegmentationInstance.
         """
         image = self._ensure_rgb(image)
-        # Pre-encode image in SAM3 so it's cached for all queries
-        self.sam3.set_image(image)
 
         results: Dict[str, List[SegmentationInstance]] = {}
         for query in queries:
