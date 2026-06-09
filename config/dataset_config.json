@@ -1,0 +1,71 @@
+{
+  "datasets": {
+    "coco": {
+      "enabled": true,
+      "description": "General-purpose objects (everyday scenes)",
+      "annotation_url": "http://images.cocodataset.org/annotations/annotations_trainval2017.zip",
+      "image_base_url": "http://images.cocodataset.org/train2017",
+      "num_images": 50,
+      "categories": ["person", "car", "dog", "cat", "bicycle", "chair", "cup", "bottle", "backpack", "sports ball"],
+      "priority_categories": ["person", "backpack", "sports ball"],
+      "format": "coco_json",
+      "min_area": 500
+    },
+    "openimages": {
+      "enabled": true,
+      "description": "Diverse categories including safety equipment",
+      "api_url": "https://storage.googleapis.com/openimages/web/index.html",
+      "num_images": 80,
+      "categories": ["Person", "Bicycle", "Car", "Motorcycle", "Bus", "Vehicle", "Traffic sign", "Fire extinguisher", "Hard hat", "Safety vest"],
+      "priority_categories": ["Person", "Car", "Fire extinguisher", "Hard hat"],
+      "format": "openimages",
+      "min_area": 500,
+      "splits": ["train"]
+    },
+    "mapillary": {
+      "enabled": true,
+      "description": "Urban infrastructure and street-level scenes",
+      "dataset_url": "https://www.mapillary.com/dataset/vistas/",
+      "num_images": 70,
+      "categories": ["person", "car", "road", "sidewalk", "building", "sky", "tree", "pole", "traffic light", "street sign"],
+      "priority_categories": ["person", "car", "pole", "traffic light"],
+      "format": "panoptic_segmentation",
+      "min_area": 500
+    },
+    "additional_sources": {
+      "enabled": true,
+      "description": "Edge cases, niche objects, domain-specific images",
+      "sources": [
+        {
+          "name": "street_view",
+          "url": "https://www.gsv-download.com/",
+          "num_images": 25,
+          "categories": ["street sign", "pole", "vehicle", "person", "building"]
+        },
+        {
+          "name": "industrial_scenes",
+          "url": "https://www.flickr.com/",
+          "num_images": 25,
+          "categories": ["machinery", "equipment", "hazard zone", "worker", "facility"]
+        }
+      ],
+      "priority_categories": ["machinery", "street sign", "vehicle"],
+      "format": "various",
+      "min_area": 500
+    }
+  },
+  "download_settings": {
+    "output_dir": "validation_data",
+    "num_workers": 8,
+    "timeout": 60,
+    "retry_attempts": 3,
+    "verify_checksums": true,
+    "cleanup_partial": true
+  },
+  "annotation_settings": {
+    "unified_format": true,
+    "output_schema": "coco_json",
+    "convert_all_formats": true,
+    "validate_annotations": true
+  }
+}
