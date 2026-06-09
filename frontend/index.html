@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OmniSight</title>
+    <link rel="stylesheet" href="./style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  </head>
+  <body>
+    <div class="app-container">
+      <header class="glass-panel">
+        <h1>OmniSight</h1>
+        <p>Open-Vocabulary Instance Segmentation</p>
+      </header>
+
+      <main>
+        <section class="controls-panel glass-panel">
+          <form id="upload-form">
+            <div class="drop-zone" id="drop-zone">
+              <span class="drop-text" id="drop-text">Drag & Drop an image here or Click to select</span>
+              <img id="image-preview" class="hidden" alt="Preview" />
+              <input type="file" id="image-input" accept="image/jpeg, image/png, image/webp" hidden />
+            </div>
+
+            <div class="input-group">
+              <label for="query-input">What do you want to detect?</label>
+              <input type="text" id="query-input" placeholder="e.g. 'hard hat', 'person', 'wheel'" required />
+            </div>
+
+            <button type="submit" id="submit-btn" disabled>
+              <span class="btn-text">Segment Image</span>
+              <div class="loader hidden" id="btn-loader"></div>
+            </button>
+          </form>
+          <div id="status-message" class="status-message"></div>
+        </section>
+
+        <section class="results-panel glass-panel hidden" id="results-panel">
+          <h2>Results</h2>
+          <div class="results-content">
+            <div class="image-container">
+              <img id="result-image" alt="Annotated Result" />
+            </div>
+            <div class="stats-container">
+              <div class="stat-card">
+                <h3>Processing Time</h3>
+                <p id="proc-time">-- ms</p>
+              </div>
+              <div class="stat-card">
+                <h3>Detections</h3>
+                <p id="num-detections">--</p>
+              </div>
+              <div class="instances-list-container">
+                <h3>Instances</h3>
+                <ul id="instances-list"></ul>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
