@@ -8,6 +8,26 @@ Zero-shot, open-vocabulary instance segmentation pipeline combining CLIP and SAM
 - **FastAPI Backend**: Fully production-ready REST API.
 - **Apple Silicon Optimized**: Batched prompt inference natively on `mps`.
 
+## Benchmark Results (V2)
+We benchmarked the zero-shot sliding-window pipeline against 1,250 images from the COCO `val2017` dataset. The pipeline operates entirely zero-shot, using the `ViT-L/14` backbone with multi-scale patches (32px to 320px).
+
+| Category | AP50 (Mask) | Notes |
+| :--- | :--- | :--- |
+| **laptop** | **0.181** | 🏆 Best performer (rigid, rectangular, unoccluded) |
+| **cell phone** | **0.088** | 🥈 2nd best |
+| **cup** | **0.039** | |
+| **chair** | **0.035** | |
+| **car** | **0.024** | |
+| **bottle** | **0.022** | |
+| **cat** | **0.016** | |
+| **dog** | **0.015** | |
+| **book** | **0.007** | |
+| **person** | **0.004** | 📉 Fails due to dense crowds & partial occlusion |
+| --- | --- | --- |
+| **OVERALL** | **0.045** | |
+
+*Note on Architecture limits*: While the zero-shot sliding window works decently well for rigid, isolated objects (laptops, phones), it fundamentally struggles with non-rigid, occluded entities (humans) and extremely small background objects (books).
+
 ## Setup
 
 1. Install the project in editable mode:

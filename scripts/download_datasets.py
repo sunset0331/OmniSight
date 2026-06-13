@@ -149,7 +149,7 @@ class DatasetDownloader:
                     try:
                         if future.result():
                             downloaded += 1
-                            logger.info(f"  ✓ Downloaded {downloaded}/{len(target_images)} images", end='\r')
+                            logger.info(f"  ✓ Downloaded {downloaded}/{len(target_images)} images")
                     except Exception as e:
                         logger.warning(f"  ⚠ Failed to download image: {e}")
             
@@ -305,7 +305,12 @@ class DatasetDownloader:
         """Download a single file with retries"""
         for attempt in range(self.config['download_settings']['retry_attempts']):
             try:
-                urllib.request.urlretrieve(url, output_path, timeout=timeout)
+                import requests
+                headers = {"User-Agent": "Mozilla/5.0"}
+                r = requests.get(url, headers=headers, timeout=timeout)
+                r.raise_for_status()
+                with open(output_path, 'wb') as f:
+                    f.write(r.content)
                 return True
             except Exception as e:
                 if attempt < self.config['download_settings']['retry_attempts'] - 1:
@@ -320,7 +325,7 @@ class DatasetDownloader:
         downloaded = block_num * block_size
         percent = min(downloaded * 100 / total_size, 100) if total_size > 0 else 0
         if block_num % 10 == 0:  # Update every 10 blocks
-            logger.info(f"  Progress: {percent:.1f}%", end='\r')
+            logger.info(f"  Progress: {percent:.1f}%")
     
     def _save_unified_annotations(self, output_dir: Path, coco_data: Dict, images: List):
         """Save annotations in unified format"""

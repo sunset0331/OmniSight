@@ -173,6 +173,7 @@ def filter_by_area(
     instances: List[SegmentationInstance],
     min_area: int = 200,
     max_area: int | None = None,
+    max_ratio: float | None = None,
 ) -> List[SegmentationInstance]:
     """
     Remove instances with mask area outside the acceptable range.
@@ -181,6 +182,10 @@ def filter_by_area(
         instances: Input instances.
         min_area: Minimum foreground pixels.
         max_area: Maximum foreground pixels (None = no upper limit).
+        max_ratio: Maximum mask area as a fraction of total image pixels
+                   (e.g. 0.9 drops masks covering >90% of the image).
+                   Derived from the mask shape, so no image size arg needed.
+                   None = no upper-ratio limit.
 
     Returns:
         Filtered list.
@@ -188,4 +193,11 @@ def filter_by_area(
     result = [i for i in instances if i.area >= min_area]
     if max_area is not None:
         result = [i for i in result if i.area <= max_area]
+    if max_ratio is not None:
+        filtered = []
+        for inst in result:
+            total_pixels = inst.mask.size  # H * W
+            if total_pixels > 0 and (inst.area / total_pixels) <= max_ratio:
+                filtered.append(inst)
+        result = filtered
     return result

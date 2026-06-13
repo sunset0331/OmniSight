@@ -140,8 +140,9 @@ async def health():
 @app.post("/segment", response_model=SegmentationResponse, tags=["Inference"])
 async def segment(
     image: UploadFile = File(..., description="JPEG or PNG image file."),
-    query: str = Form(..., description="Text query, e.g. 'hard hat'."),
-    clip_threshold: Optional[float] = Form(None),
+    query: str = Form(..., description="Target object to find. For multiple objects, separate by commas."),
+    negative_query: Optional[str] = Form(None, description="Comma-separated negative prompts (e.g. background, trees)"),
+    clip_threshold: Optional[float] = Form(None, description="Override config default. Try 0.20-0.28."),
     nms_iou_threshold: Optional[float] = Form(None),
     min_mask_area: Optional[int] = Form(None),
     top_k: Optional[int] = Form(None),
@@ -181,10 +182,13 @@ async def segment(
     t0 = time.perf_counter()
     try:
         queries = [q.strip() for q in query.split(",") if q.strip()]
+        neg_queries = [q.strip() for q in negative_query.split(",") if q.strip()] if negative_query else None
+        
         if len(queries) > 1:
             multi_results = _pipeline.segment_multi(
                 pil_image,
                 queries,
+                negative_queries=neg_queries,
                 clip_threshold=clip_threshold,
                 nms_iou_threshold=nms_iou_threshold,
                 min_mask_area=min_mask_area,
@@ -203,7 +207,8 @@ async def segment(
         else:
             instances = _pipeline.segment(
                 pil_image,
-                query,
+                queries[0] if queries else query,
+                negative_queries=neg_queries,
                 clip_threshold=clip_threshold,
                 nms_iou_threshold=nms_iou_threshold,
                 min_mask_area=min_mask_area,
