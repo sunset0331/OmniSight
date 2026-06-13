@@ -27,7 +27,12 @@
 
             <div class="input-group">
               <label for="query-input">What do you want to detect?</label>
-              <input type="text" id="query-input" placeholder="e.g. 'hard hat', 'person', 'wheel'" required />
+              <input type="text" id="query-input" placeholder="e.g. 'hard hat', 'cat, laptop'" required />
+            </div>
+
+            <div class="input-group">
+              <label for="negative-query-input">Negative Prompts (Optional)</label>
+              <input type="text" id="negative-query-input" placeholder="e.g. 'background, baseball cap'" />
             </div>
 
             <button type="submit" id="submit-btn" disabled>

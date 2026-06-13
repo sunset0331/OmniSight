@@ -62,9 +62,10 @@ def main():
     parser = argparse.ArgumentParser(
         description="CLIP + SAM3 segmentation demo — three operating modes"
     )
-    parser.add_argument("--image",     required=True, help="Input image path")
-    parser.add_argument("--query",     required=True, help="Text query, e.g. 'hard hat'")
-    parser.add_argument("--output",    default="demo_output.jpg")
+    parser.add_argument("--image", type=str, required=True, help="Input image path")
+    parser.add_argument("--query", type=str, required=True, help="Text query, e.g. 'hard hat'")
+    parser.add_argument("--negative-query", type=str, default=None, help="Negative text query, e.g. 'baseball cap, background'")
+    parser.add_argument("--output", type=str, default="demo_output.jpg")
     parser.add_argument("--device",    default=None, help="cuda | mps | cpu")
     parser.add_argument(
         "--mode",
@@ -112,9 +113,11 @@ def main():
         instances = build_instances(instances, [m.score for m in instances], args.query)
 
     else:
+        neg_queries = [q.strip() for q in args.negative_query.split(",")] if args.negative_query else None
         instances = pipeline.segment(
             image,
             args.query,
+            negative_queries=neg_queries,
             mode=args.mode,
             clip_threshold=args.clip_threshold,
             top_k=args.top_k,

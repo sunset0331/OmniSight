@@ -27,6 +27,28 @@ logger = logging.getLogger(__name__)
 
 BBox = Tuple[int, int, int, int]   # (x1, y1, x2, y2)
 
+def expand_box(box: BBox, img_w: int, img_h: int, factor: float = 0.12) -> BBox:
+    """
+    Expand a bounding box by a given factor in all directions.
+    Giving SAM3 slightly more context often improves the mask quality,
+    especially if the original CLIP patch truncated the object.
+
+    Args:
+        box: (x1, y1, x2, y2)
+        img_w: Image width
+        img_h: Image height
+        factor: Expansion factor (e.g., 0.12 = 12% larger)
+    """
+    x1, y1, x2, y2 = box
+    w, h = (x2 - x1) * factor, (y2 - y1) * factor
+    
+    return (
+        max(0, int(x1 - w)),
+        max(0, int(y1 - h)),
+        min(img_w, int(x2 + w)),
+        min(img_h, int(y2 + h))
+    )
+
 
 # ── Bounding-Box IoU ─────────────────────────────────────────────────────────
 

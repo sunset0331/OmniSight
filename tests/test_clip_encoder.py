@@ -74,7 +74,7 @@ def test_sliding_window_coords():
         from clip_sam.models.clip_encoder import CLIPEncoder
 
         enc = CLIPEncoder(CLIPConfig(), _make_device_manager())
-        coords = enc._sliding_window_coords(W=400, H=300, patch_size=64, stride=32)
+        coords = enc._sliding_window_coords(W=400, H=300, patch_w=64, patch_h=64, stride_x=32, stride_y=32)
 
         assert len(coords) > 0
         for x1, y1, x2, y2 in coords:

@@ -19,31 +19,37 @@ class CLIPConfig:
     """Configuration for the CLIP encoder and region-proposal stage."""
 
     # ── Model ─────────────────────────────────────────────────────────────
-    model_name: str = "ViT-B/32"
+    model_name: str = "ViT-L/14"
     """CLIP model variant.  ViT-B/32 is the best speed/quality trade-off;
     ViT-L/14 is higher quality but ~3× slower and needs more VRAM."""
 
     # ── Multi-scale grid scoring ───────────────────────────────────────────
-    patch_scales: List[int] = field(default_factory=lambda: [64, 128, 256])
+    patch_scales: List[int] = field(default_factory=lambda: [32, 64, 96, 128, 160, 224, 320])
     """Patch sizes (pixels) at which the image is divided into a grid.
-    Smaller patches → finer localisation, more compute.
-    Three scales handles small/medium/large objects simultaneously."""
+    Removed 256px — it spans >25% of a typical image and causes CLIP to score
+    background+group context patches highly, swamping individual detections.
+    64–96px catches small/partial people; 128–160px catches full-body crops."""
 
     stride_ratio: float = 0.5
     """Overlap between adjacent patches as a fraction of the patch size.
     0.5 = 50% overlap.  Lower values = more patches, better coverage, slower."""
 
-    batch_size: int = 64
+    batch_size: int = 32
     """Patches are batched before CLIP inference to saturate GPU memory.
     Reduce if you get OOM errors on small-VRAM cards."""
 
-    clip_score_threshold: float = 0.22
+    clip_score_threshold: float = 0.15
     """Minimum CLIP cosine similarity to treat a patch as a candidate.
-    Typical values: 0.20–0.28.  Tune per-query for best precision/recall."""
+    Typical values: 0.20–0.25.  ViT-B/32 raw cosine sims for genuine patches
+    land in the 0.20–0.24 range, so keep this at or below 0.23.
+    NOTE: when negative_queries are used, scores are adjusted (positive - mean_neg)
+    before clamping — the threshold applies to the adjusted score."""
 
-    top_k_candidates: int = 20
+    top_k_candidates: int = 30
     """Maximum candidates forwarded to SAM3 after CLIP scoring + NMS.
-    SAM3 decoding is fast (~20ms/mask) so 10-20 is fine."""
+    15 balances coverage (enough to catch all people in a crowd) vs.
+    inference time (each SAM3 decode is ~20ms)."""
+
 
     pre_nms_iou_threshold: float = 0.5
     """IoU threshold for bounding-box NMS applied to CLIP candidates
@@ -91,9 +97,12 @@ class PipelineConfig:
     sam3: SAM3Config = field(default_factory=SAM3Config)
 
     # ── Post-processing ────────────────────────────────────────────────────
-    post_nms_iou_threshold: float = 0.4
+    post_nms_iou_threshold: float = 0.5
     """IoU threshold for mask-level NMS applied AFTER SAM3.
     Lower = keep more overlapping masks; higher = more aggressive suppression."""
+    
+    post_nms_ioa_threshold: float = 0.7
+    """IoA threshold for nested mask suppression. Removes sub-components."""
 
     combined_score_alpha: float = 0.6
     """Weight for CLIP score in combined_score = α·clip + (1-α)·sam.

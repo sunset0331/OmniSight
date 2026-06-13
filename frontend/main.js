@@ -83,6 +83,11 @@ form.addEventListener('submit', async (e) => {
   const formData = new FormData();
   formData.append('image', selectedFile);
   formData.append('query', queryInput.value.trim());
+  
+  const negativeQueryInput = document.getElementById('negative-query-input');
+  if (negativeQueryInput && negativeQueryInput.value.trim() !== '') {
+    formData.append('negative_query', negativeQueryInput.value.trim());
+  }
 
   try {
     const response = await fetch(`${API_URL}/segment`, {

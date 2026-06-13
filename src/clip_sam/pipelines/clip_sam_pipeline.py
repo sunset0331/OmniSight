@@ -46,7 +46,7 @@ from clip_sam.utils.mask_utils import (
     filter_by_area,
     nms_masks,
 )
-from clip_sam.utils.proposal_utils import nms_patches, patches_to_boxes
+from clip_sam.utils.proposal_utils import nms_patches, patches_to_boxes, expand_box
 from clip_sam.utils.visualization import annotate_image, encode_image_base64
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ class CLIPSAMPipeline:
         self,
         image: Image.Image,
         query: str,
-        *,
+        negative_queries: Optional[List[str]] = None,
         mode: str = "clip_hybrid",
         clip_threshold: Optional[float] = None,
         nms_iou_threshold: Optional[float] = None,
@@ -108,6 +108,7 @@ class CLIPSAMPipeline:
         Args:
             image: PIL Image (RGB or RGBA; RGBA converted to RGB internally).
             query: Free-form text prompt, e.g. "fire extinguisher".
+            negative_queries: Optional list of negative text prompts to subtract.
             mode: "clip_hybrid" (default) — CLIP proposals → SAM3 box prompts.
                   "sam3_native" — SAM3 PCS text prompting, no CLIP scoring.
             clip_threshold: Override config.clip.clip_score_threshold.
@@ -138,7 +139,9 @@ class CLIPSAMPipeline:
             if top_k is not None:
                 clip_cfg.top_k_candidates = top_k
             try:
-                instances = self._run_hybrid(image, query, iou_thr, area_min)
+                instances = self._run_hybrid(
+                    image, query, iou_thr, area_min, negative_queries
+                )
             finally:
                 clip_cfg.clip_score_threshold = orig_threshold
                 clip_cfg.top_k_candidates = orig_topk
@@ -154,6 +157,7 @@ class CLIPSAMPipeline:
         self,
         image: Image.Image,
         queries: List[str],
+        negative_queries: Optional[List[str]] = None,
         **kwargs,
     ) -> Dict[str, List[SegmentationInstance]]:
         """
@@ -165,6 +169,7 @@ class CLIPSAMPipeline:
         Args:
             image: Input PIL image.
             queries: List of text queries.
+            negative_queries: Optional list of negative text prompts applied to all queries.
             **kwargs: Passed to segment().
 
         Returns:
@@ -174,7 +179,7 @@ class CLIPSAMPipeline:
 
         results: Dict[str, List[SegmentationInstance]] = {}
         for query in queries:
-            results[query] = self.segment(image, query, **kwargs)
+            results[query] = self.segment(image, query, negative_queries, **kwargs)
         return results
 
     # ── Visualisation ──────────────────────────────────────────────────────
@@ -218,11 +223,12 @@ class CLIPSAMPipeline:
         query: str,
         iou_thr: float,
         area_min: int,
+        negative_queries: Optional[List[str]] = None,
     ) -> List[SegmentationInstance]:
         """CLIP-hybrid mode: CLIP grid scoring → box prompts → SAM3 masks."""
 
         # Step 1-2: CLIP scoring
-        raw_patches = self.clip.score_patches(image, query)
+        raw_patches = self.clip.score_patches(image, query, negative_queries)
         if not raw_patches:
             logger.info("No patches above CLIP threshold for query '%s'", query)
             return []
@@ -234,6 +240,9 @@ class CLIPSAMPipeline:
             top_k=self.config.clip.top_k_candidates,
         )
         boxes = patches_to_boxes(candidate_patches)
+        img_w, img_h = image.size
+        boxes = [expand_box(b, img_w, img_h, factor=0.12) for b in boxes]
+        
         clip_scores = [p.score for p in candidate_patches]
 
         # Step 4: SAM3 box-prompted mask decoding
@@ -258,7 +267,14 @@ class CLIPSAMPipeline:
         )
 
         # Steps 6-7: Post-process
-        instances = nms_masks(instances, iou_threshold=iou_thr)
+        instances = filter_by_area(
+            instances, max_ratio=self.config.sam3.max_mask_area_ratio
+        )
+        instances = nms_masks(
+            instances, 
+            iou_threshold=iou_thr,
+            ioa_threshold=self.config.post_nms_ioa_threshold
+        )
         instances = filter_by_area(instances, min_area=area_min)
         return instances
 
@@ -288,7 +304,14 @@ class CLIPSAMPipeline:
             label=query,
             alpha=0.5,             # equal weight when CLIP not available
         )
-        instances = nms_masks(instances, iou_threshold=iou_thr)
+        instances = filter_by_area(
+            instances, max_ratio=self.config.sam3.max_mask_area_ratio
+        )
+        instances = nms_masks(
+            instances, 
+            iou_threshold=iou_thr,
+            ioa_threshold=self.config.post_nms_ioa_threshold
+        )
         instances = filter_by_area(instances, min_area=area_min)
         return instances
 

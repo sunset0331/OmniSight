@@ -29,7 +29,7 @@ Known weakness (paper/resume note):
 from __future__ import annotations
 
 import logging
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import clip
 import numpy as np
@@ -42,6 +42,25 @@ from clip_sam.models.types import ScoredPatch
 from clip_sam.utils.device import DeviceManager
 
 logger = logging.getLogger(__name__)
+
+# ── Prompt Ensembling Templates ───────────────────────────────────────────────
+# CLIP was trained on natural-language captions, not bare class names.
+# Averaging embeddings from multiple templates significantly improves recall
+# (same technique as OpenAI's zero-shot ImageNet classification).
+_PROMPT_TEMPLATES = [
+    "a photo of a {}",
+    "a picture of a {}",
+    "a {} in a scene",
+    "a {} visible in the image",
+    "this is a {}",
+    "{}",  # bare query as fallback anchor
+]
+
+
+def is_background_patch(patch_img: Image.Image, variance_threshold: float = 0.02) -> bool:
+    """Low color variance = likely uniform background"""
+    arr = np.array(patch_img) / 255.0
+    return bool(arr.var() < variance_threshold)
 
 
 class CLIPEncoder:
@@ -88,27 +107,42 @@ class CLIPEncoder:
         """
         Encode a free-form text query into a normalised CLIP embedding.
 
-        We cache the result keyed on the query string because the same
-        text prompt is often reused across multiple frames in a video or
-        batch.  Cache is single-slot (last query wins).
+        Uses prompt ensembling: encodes the query with multiple natural-language
+        templates and averages the resulting embeddings before normalising.
+        This matches how CLIP was trained and gives significantly better recall
+        for short/bare class-name queries like "person" or "hard hat".
+
+        Cache is single-slot keyed on the query string.
 
         Args:
             query: Natural-language text, e.g. "hard hat" or "person without gloves".
 
         Returns:
-            Normalised embedding of shape (1, D) on self.device.
+            Normalised ensemble embedding of shape (1, D) on self.device.
         """
         if query == self._current_query and self._text_embedding is not None:
             return self._text_embedding
 
-        tokens = clip.tokenize([query]).to(self.device)
+        # Build ensemble: if query already looks like a sentence, use as-is + bare.
+        # Otherwise expand through all templates.
+        if len(query.split()) >= 4:  # already a sentence
+            prompts = [query]
+        else:
+            prompts = [t.format(query) for t in _PROMPT_TEMPLATES]
+
+        tokens = clip.tokenize(prompts).to(self.device)
         with torch.no_grad():
-            embedding = self.model.encode_text(tokens)
-            embedding = F.normalize(embedding, dim=-1)
+            embs = self.model.encode_text(tokens)          # (N, D)
+            embs = F.normalize(embs, dim=-1)
+            embedding = embs.mean(dim=0, keepdim=True)     # (1, D) — average
+            embedding = F.normalize(embedding, dim=-1)     # renormalise
 
         self._text_embedding = embedding
         self._current_query = query
-        logger.debug("Encoded text query: '%s'  shape=%s", query, embedding.shape)
+        logger.debug(
+            "Encoded text query: '%s' via %d templates  shape=%s",
+            query, len(prompts), embedding.shape,
+        )
         return embedding
 
     # ── Image Encoding (whole image) ──────────────────────────────────────
@@ -137,6 +171,7 @@ class CLIPEncoder:
         self,
         image: Image.Image,
         query: str,
+        negative_queries: Optional[List[str]] = None,
     ) -> List[ScoredPatch]:
         """
         Divide image into overlapping patches at multiple scales, score each
@@ -159,9 +194,15 @@ class CLIPEncoder:
             List of ScoredPatch sorted by score descending.
         """
         text_emb = self.encode_text(query)
+        # Handle negative prompts
+        if negative_queries:
+            neg_embs = torch.stack([self.encode_text(nq) for nq in negative_queries]).squeeze(1)
+
         W, H = image.size
 
-        # Use cached patch embeddings if this is the same image
+        # Patch generation is query-independent (square patches at all scales).
+        # Cache embeddings purely on image identity — the same patch set is
+        # reused for every query on the same image (critical for multi-query speed).
         if image is self._cached_image and self._cached_patch_embs is not None:
             all_img_embs = self._cached_patch_embs
             all_coords = self._cached_coords
@@ -171,40 +212,61 @@ class CLIPEncoder:
             all_coords = []
             all_scales = []
             for scale in self.config.patch_scales:
-                stride = max(1, int(scale * self.config.stride_ratio))
-                coords = self._sliding_window_coords(W, H, scale, stride)
+                pw, ph = scale, scale  # always square — CLIP resizes to 224×224 anyway
+                stride_x = max(1, int(pw * self.config.stride_ratio))
+                stride_y = max(1, int(ph * self.config.stride_ratio))
+                coords = self._sliding_window_coords(W, H, pw, ph, stride_x, stride_y)
+
                 if not coords:
                     continue
-                crops = [self.preprocess(image.crop(c)) for c in coords]
-                all_crops.extend(crops)
-                all_coords.extend(coords)
-                all_scales.extend([scale] * len(coords))
-            
+                for c in coords:
+                    crop = image.crop(c)
+                    if not is_background_patch(crop):
+                        all_crops.append(self.preprocess(crop))
+                        all_coords.append(c)
+                        all_scales.append(scale)
+
             if not all_crops:
                 return []
-            
+
             patch_tensor = torch.stack(all_crops).to(self.device)
-            # Encode all patches once and cache the embeddings
             all_img_embs = self._encode_patches(patch_tensor)
-            
+
             self._cached_image = image
             self._cached_patch_embs = all_img_embs
             self._cached_coords = all_coords
             self._cached_scales = all_scales
+            logger.debug(
+                "Patch cache built: %d patches from image %dx%d",
+                len(all_coords), W, H,
+            )
 
         all_patches: List[ScoredPatch] = []
         
-        # Vectorized cosine similarity: (num_patches, D) @ (1, D)^T -> (num_patches, 1)
+        # Vectorized cosine similarity
         with torch.no_grad():
-            sims = (all_img_embs @ text_emb.T).squeeze(-1)
-            sims = sims.clamp(0, 1).cpu().tolist()
+            pos_sims = (all_img_embs @ text_emb.T).squeeze(-1)  # raw positive scores
+            if negative_queries:
+                neg_sims = (all_img_embs @ neg_embs.T)
+                mean_neg_sims = neg_sims.mean(dim=1)
+                # Adjusted scores used for ranking; threshold gates on raw positive
+                # so negative prompts re-rank but don't accidentally suppress real detections
+                adj_sims = (pos_sims - mean_neg_sims).clamp(0, 1)
+            else:
+                adj_sims = pos_sims.clamp(0, 1)
+            
+            pos_sims_list = pos_sims.cpu().tolist()
+            adj_sims_list = adj_sims.cpu().tolist()
 
-        for (x1, y1, x2, y2), scale, score in zip(all_coords, all_scales, sims):
-            if score >= self.config.clip_score_threshold:
+        for (x1, y1, x2, y2), scale, raw_score, adj_score in zip(
+            all_coords, all_scales, pos_sims_list, adj_sims_list
+        ):
+            # Gate on raw positive similarity — negatives only affect ranking
+            if raw_score >= self.config.clip_score_threshold:
                 all_patches.append(
                     ScoredPatch(
                         bbox=(x1, y1, x2, y2),
-                        score=float(score),
+                        score=float(adj_score),  # adjusted score drives ranking
                         scale=scale,
                     )
                 )
@@ -221,21 +283,26 @@ class CLIPEncoder:
     # ── Internal Helpers ───────────────────────────────────────────────────
 
     def _sliding_window_coords(
-        self, W: int, H: int, patch_size: int, stride: int
+        self, W: int, H: int, patch_w: int, patch_h: int, stride_x: int, stride_y: int
     ) -> List[Tuple[int, int, int, int]]:
         """Generate (x1, y1, x2, y2) coordinates for all sliding-window patches."""
         coords = []
-        for y in range(0, H - patch_size + 1, stride):
-            for x in range(0, W - patch_size + 1, stride):
-                coords.append((x, y, x + patch_size, y + patch_size))
+        for y in range(0, max(1, H - patch_h + 1), stride_y):
+            for x in range(0, max(1, W - patch_w + 1), stride_x):
+                coords.append((x, y, x + patch_w, y + patch_h))
         # Edge patches (right/bottom border)
-        if W > patch_size:
-            for y in range(0, H - patch_size + 1, stride):
-                coords.append((W - patch_size, y, W, y + patch_size))
-        if H > patch_size:
-            for x in range(0, W - patch_size + 1, stride):
-                coords.append((x, H - patch_size, x + patch_size, H))
-        return list(dict.fromkeys(coords))  # deduplicate while preserving order
+        if W > patch_w:
+            for y in range(0, max(1, H - patch_h + 1), stride_y):
+                coords.append((W - patch_w, y, W, y + patch_h))
+        if H > patch_h:
+            for x in range(0, max(1, W - patch_w + 1), stride_x):
+                coords.append((x, H - patch_h, x + patch_w, H))
+                
+        # Deduplicate and clamp
+        return [
+            (x1, y1, min(W, x2), min(H, y2))
+            for x1, y1, x2, y2 in dict.fromkeys(coords)
+        ]
 
     def _encode_patches(self, patch_tensor: torch.Tensor) -> torch.Tensor:
         """

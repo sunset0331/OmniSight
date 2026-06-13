@@ -24,6 +24,11 @@ class SegmentationRequest(BaseModel):
         min_length=1,
         max_length=200,
     )
+    negative_query: Optional[str] = Field(
+        None,
+        description="Optional negative prompts separated by commas, e.g. 'background, trees'.",
+        max_length=200,
+    )
     clip_threshold: Optional[float] = Field(
         None,
         ge=0.0,
